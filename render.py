@@ -44,8 +44,9 @@ def typeface(family, points):
     return ImageFont.truetype(str(filename), points)
 
 
-def left_edge(number):
-    return EDGE + number * (TEXT_WIDTH + CHANNEL)
+def column_left(column_index):
+    """Return the text origin for a zero-based newspaper column."""
+    return EDGE + column_index * (TEXT_WIDTH + CHANNEL)
 
 
 def all_items(document):
@@ -55,7 +56,7 @@ def all_items(document):
 
 
 class Newspaper:
-    """Own the raster, measurement routines, and ordered drawing operations."""
+    """Measure and paint the page while checking text bounds and collisions."""
 
     def __init__(self, document):
         self.document = document
@@ -176,10 +177,12 @@ class Newspaper:
         common_space = BASELINE - start - maximum
         details = []
         for column, stack in enumerate(stacks):
+            # Spread spare height across story gaps, keeping the first story fixed
+            # and aligning the final story's ink with the shared bottom baseline.
             # This evaluation order retains the original fractional positions.
             spare = common_space + maximum - stack["height"]
             separation = spare / (stack["total"] - 1)
-            x = left_edge(column)
+            x = column_left(column)
             completed = 0
             boxes = []
             for offset, kind, payload in stack["placements"]:
@@ -225,7 +228,7 @@ class Newspaper:
             cards.append((item, headlines, decks, height))
         maximum = max(card[3] for card in cards)
         for column, (item, headlines, decks, _) in enumerate(cards):
-            x, y = left_edge(column), top
+            x, y = column_left(column), top
             self.put(x, y, item["kicker"], typeface("DejaVuSans-Bold", 11), ACCENT)
             y += 16
             if item["claim"]:
