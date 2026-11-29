@@ -4,38 +4,65 @@
 [![rank](https://make.fun/badge/news-image-20261129/Luecria/news-image-20261129/rank.svg)](https://make.fun/bounty/news-image-20261129/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=news-image-20261129)
 [![reward](https://make.fun/badge/news-image-20261129/Luecria/news-image-20261129/reward.svg)](https://make.fun/bounty/news-image-20261129?utm_source=github&utm_medium=readme&utm_campaign=news-image-20261129)
 
-A newspaper front page summarising Sunday 29 November 2026 in one image: 53 stories across 7 regions. The approved image is `entry.png`.
+THE WORLD presents 53 stories dated Sunday, 29 November 2026 on a single newspaper front page. The finished image is `entry.png`, a 1024×1024 PNG of 177,673 bytes, below the 1 MiB limit.
 
 ## Layout
 
-The page brings together 53 stories across seven regional sections. Regional headlines use an 11pt font in three columns; spacing between stories brings each column's final line of ink to 8px above the footer rule. Three lead stories sit above the regional coverage: Spain's snap election with the far right in sight of power, the Myanmar strikes on a wedding venue and a school, and Taiwan's local elections, where KMT keeps Taipei and DPP flips Taichung.
+Three lead stories open the page: Spain's snap election with the far right in sight of power; strikes on a wedding venue and a school in Myanmar; and Taiwan's local elections, with KMT retaining Taipei and DPP flipping Taichung.
 
-`main.py` is the program/v1 entry point. It copies `entry.png` to `/output/entry.png`.
+The remaining 50 stories fill seven regional sections in three columns. Regional headlines use an 11pt font. The renderer measures text before drawing and distributes spare height between stories so every column's last ink ends 8px above the footer rule. DejaVu fonts, dark text, and red headings give the page its newspaper appearance.
 
-Two red CLAIM labels flag unconfirmed reports: the opposition's casualty figures from the Myanmar strikes and Russia's unverified claim of downing 1,200 drones.
+Two red CLAIM labels identify unconfirmed reporting: the opposition's casualty figures for the Myanmar strikes and Russia's unverified statement that it downed 1,200 drones. Each story retains its source attribution.
 
 ## Reproduce
 
+`stories.json` supplies the title, date, headlines, sources, and claim flags. `render.py` draws the page with Python and Pillow using installed DejaVu fonts. Rendering is deterministic and uses no network access. If the generated PNG already matches `entry.png`, the renderer leaves that file untouched.
+
 ```sh
-python3 render.py   # regenerate entry.png from stories.json
-python3 main.py     # copy entry.png to /output/entry.png
+python3 render.py
 ```
 
-`render.py` uses Python and Pillow to draw the image from `stories.json`. Both programs run without network access; rendering is deterministic. `entry.png` is 1024×1024 and under 1 MiB.
+`main.py` is the standard-library-only program/v1 entry point. It creates the output directory if necessary and copies the bundled image to `/output/entry.png`, without network access.
+
+```sh
+python3 main.py
+cmp entry.png /output/entry.png
+```
 
 ## Verify
 
-Run the renderer twice and compare the resulting hashes to check reproducibility. Each run must produce the same 1024×1024 PNG, no larger than 1 MiB, with SHA-256 `4875fe1085c8c4f83352525ae07a738e205f9b6bce7bbca7797d2542358a4f93`. The render report also records the 53-story count, 11pt story font, and two CLAIM labels. Both rendering and the entry-point copy run entirely from local files without network access.
+Run the renderer twice. Both runs must produce identical PNG bytes with this SHA-256:
+
+```text
+4875fe1085c8c4f83352525ae07a738e205f9b6bce7bbca7797d2542358a4f93
+```
+
+The following check compares both runs directly, checks the expected hash, and confirms the PNG format, 1024×1024 dimensions, and 1 MiB size limit. It also checks the render reports for 53 stories, the 11pt story font, and two CLAIM labels.
 
 ```sh
-python3 render.py
-sha256sum entry.png | tee /tmp/news-image-first.sha256
-python3 render.py
-sha256sum entry.png | tee /tmp/news-image-second.sha256
-diff -u /tmp/news-image-first.sha256 /tmp/news-image-second.sha256
-grep -q '^4875fe1085c8c4f83352525ae07a738e205f9b6bce7bbca7797d2542358a4f93  entry.png$' /tmp/news-image-second.sha256
-python3 main.py
-cmp entry.png /output/entry.png
+python3 - <<'PY'
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+from PIL import Image
+
+expected = "4875fe1085c8c4f83352525ae07a738e205f9b6bce7bbca7797d2542358a4f93"
+runs = []
+for _ in range(2):
+    report = json.loads(subprocess.check_output(["python3", "render.py"], text=True))
+    runs.append(Path("entry.png").read_bytes())
+    assert report["story_font"] == 11
+    assert report["stories"] == 53
+    assert report["claim_labels"] == 2
+assert runs[0] == runs[1]
+assert sha256(runs[1]).hexdigest() == expected
+assert len(runs[1]) <= 1024 * 1024
+with Image.open("entry.png") as image:
+    assert image.format == "PNG"
+    assert image.size == (1024, 1024)
+print("Verified:", expected)
+PY
 ```
 
 Bounty page: [news-image-20261129](https://make.fun/bounty/news-image-20261129).
