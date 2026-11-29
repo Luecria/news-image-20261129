@@ -8,11 +8,11 @@ A newspaper front page summarising Sunday 29 November 2026 in one image: 53 stor
 
 ## Layout
 
-Stories use an 11pt font in three justified columns, ending 8px above the footer rule. Red CLAIM tags mark unconfirmed reports. The three leads cover Spain's snap election with the far right in sight of power, the Myanmar military strikes on a wedding venue and a school, and Taiwan's local elections — KMT keeps Taipei, DPP flips Taichung.
+The page brings together 53 stories across seven regional sections. Regional headlines use an 11pt font in three columns; spacing between stories brings each column's final line of ink to 8px above the footer rule. Three lead stories sit above the regional coverage: Spain's snap election with the far right in sight of power, the Myanmar strikes on a wedding venue and a school, and Taiwan's local elections, where KMT keeps Taipei and DPP flips Taichung.
 
 `main.py` is the program/v1 entry point. It copies `entry.png` to `/output/entry.png`.
 
-The [CLAIM] labels identify the casualty figures from the Myanmar strikes (sourced to the opposition) and Russia's claim of downing 1,200 drones (unverified).
+Two red CLAIM labels flag unconfirmed reports: the opposition's casualty figures from the Myanmar strikes and Russia's unverified claim of downing 1,200 drones.
 
 ## Reproduce
 
@@ -25,7 +25,7 @@ python3 main.py     # copy entry.png to /output/entry.png
 
 ## Verify
 
-This entry contains 53 stories, with justified columns and an 11pt story font. Two renderer runs should produce byte-identical `entry.png` files with the SHA-256 below.
+Run the renderer twice and compare the resulting hashes to check reproducibility. Each run must produce the same 1024×1024 PNG, no larger than 1 MiB, with SHA-256 `4875fe1085c8c4f83352525ae07a738e205f9b6bce7bbca7797d2542358a4f93`. The render report also records the 53-story count, 11pt story font, and two CLAIM labels. Both rendering and the entry-point copy run entirely from local files without network access.
 
 ```sh
 python3 render.py

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Render the newspaper deterministically from local JSON and DejaVu fonts.
+"""Compose the local news data into a deterministic, checked newspaper PNG.
 
-Measure all columns before drawing, distribute their spare vertical space,
-and validate every text run against the frame and neighboring ink bounds.
+Measure the lead cards and regional columns before painting them. Regional
+columns share a baseline, with unused height distributed between stories.
+Only local JSON and installed DejaVu font files are needed.
 """
 
 import hashlib
@@ -16,9 +17,7 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parent
 OUTPUT = ROOT / "entry.png"
 WIDTH = HEIGHT = 1024
-MARGIN = 30
-FRAME = 14
-GUTTER = 22
+MARGIN, FRAME, GUTTER = 30, 14, 22
 COLUMN_WIDTH = (WIDTH - 2 * MARGIN - 2 * GUTTER) // 3
 FONT_DIRECTORY = Path("/usr/share/fonts/truetype/dejavu")
 STORY_SIZES = (13, 12.75, 12.5, 12.25, 12, 11.75, 11.5, 11.25, 11)
@@ -47,9 +46,7 @@ def font(face, size):
 
 
 def story_count(data):
-    return len(data["leads"]) + sum(
-        len(section["stories"]) for section in data["sections"]
-    )
+    return len(data["leads"]) + sum(len(section["stories"]) for section in data["sections"])
 
 
 def column_x(index):
@@ -57,25 +54,24 @@ def column_x(index):
 
 
 def wrap(draw, text, typeface):
-    """Wrap at word boundaries using the rendered width of each candidate."""
-    lines = []
-    current = ""
+    """Greedily wrap words using Pillow's actual advance measurements."""
+    result, pending = [], ""
     for word in text.split():
         if draw.textlength(word, font=typeface) > COLUMN_WIDTH:
             raise ValueError(f"Word exceeds the column width: {word!r}")
-        candidate = f"{current} {word}".strip()
-        if current and draw.textlength(candidate, font=typeface) > COLUMN_WIDTH:
-            lines.append(current)
-            current = word
+        candidate = f"{pending} {word}".strip()
+        if pending and draw.textlength(candidate, font=typeface) > COLUMN_WIDTH:
+            result.append(pending)
+            pending = word
         else:
-            current = candidate
-    if current:
-        lines.append(current)
-    return lines
+            pending = candidate
+    if pending:
+        result.append(pending)
+    return result
 
 
 class Page:
-    """Draw text while retaining its ink bounds for layout checks."""
+    """Drawing surface that records text ink for frame and collision checks."""
 
     def __init__(self):
         self.image = Image.new("RGB", (WIDTH, HEIGHT), PAPER)
@@ -83,47 +79,43 @@ class Page:
         self.text_boxes = []
 
     def text(self, x, y, value, typeface, color=INK, role="fixed"):
-        bounds = self.draw.textbbox((x, y), value.rstrip(), font=typeface)
-        self.text_boxes.append({"text": value, "box": bounds, "role": role})
+        box = self.draw.textbbox((x, y), value.rstrip(), font=typeface)
+        self.text_boxes.append({"text": value, "box": box, "role": role})
         self.draw.text((x, y), value, font=typeface, fill=color)
 
     def centered(self, y, value, typeface, color=INK):
-        x = (WIDTH - self.draw.textlength(value, font=typeface)) / 2
-        self.text(x, y, value, typeface, color)
+        left = (WIDTH - self.draw.textlength(value, font=typeface)) / 2
+        self.text(left, y, value, typeface, color)
 
     def rule(self, y, width=1):
         self.draw.line(((MARGIN, y), (WIDTH - MARGIN, y)), fill=INK, width=width)
 
     def validate(self):
         for run in self.text_boxes:
-            left, upper, right, lower = run["box"]
+            left, top, right, bottom = run["box"]
             assert FRAME < left <= right < WIDTH - FRAME
-            assert FRAME < upper <= lower < HEIGHT - FRAME
+            assert FRAME < top <= bottom < HEIGHT - FRAME
         for index, first in enumerate(self.text_boxes):
             a = first["box"]
             for second in self.text_boxes[index + 1:]:
                 b = second["box"]
-                intersects = (
-                    min(a[2], b[2]) > max(a[0], b[0])
-                    and min(a[3], b[3]) > max(a[1], b[1])
-                )
-                assert not intersects, (first, second)
+                overlap_x = min(a[2], b[2]) > max(a[0], b[0])
+                overlap_y = min(a[3], b[3]) > max(a[1], b[1])
+                assert not (overlap_x and overlap_y), (first, second)
 
 
 def draw_masthead(page, data):
-    y = MARGIN + 4
-    page.centered(y, data["title"], font("DejaVuSerif-Bold", 62))
-    y += 74
-    page.centered(y, "SUNDAY  ·  29 NOVEMBER 2026", font("DejaVuSans-Bold", 15))
-    y += 24
+    title_y = MARGIN + 4
+    page.centered(title_y, data["title"], font("DejaVuSerif-Bold", 62))
+    page.centered(title_y + 74, "SUNDAY  ·  29 NOVEMBER 2026",
+                  font("DejaVuSans-Bold", 15))
     page.centered(
-        y,
+        title_y + 98,
         f"ONE DAY IN WORLD NEWS  —  {story_count(data)} STORIES  ·  7 REGIONS  ·  ALL SOURCED",
         font("DejaVuSans", 11), GRAY,
     )
-    y += 22
-    page.rule(y, 3)
-    return y + 12
+    page.rule(title_y + 120, 3)
+    return title_y + 132
 
 
 def measure_lead(draw, item, headline_font, deck_font):
@@ -142,12 +134,11 @@ def draw_leads(page, y, items):
     deck_font = font("DejaVuSans", 12)
     source_font = font("DejaVuSans", 10)
     tag_font = font("DejaVuSans-Bold", 10)
-    layouts = [measure_lead(page.draw, item, headline_font, deck_font) for item in items]
-    tallest = max(layout[2] for layout in layouts)
-    for index, (item, layout) in enumerate(zip(items, layouts)):
-        headlines, decks, _ = layout
-        x = column_x(index)
-        cursor = top
+    cards = [measure_lead(page.draw, item, headline_font, deck_font) for item in items]
+    tallest = max(card[2] for card in cards)
+    for index, (item, card) in enumerate(zip(items, cards)):
+        headlines, decks, _ = card
+        x, cursor = column_x(index), top
         page.text(x, cursor, item["kicker"], kicker_font, RED)
         cursor += 16
         if item["claim"]:
@@ -185,10 +176,8 @@ def measure_story(draw, item, size):
     source_x = last_width + 6 if inline else 0
     source_y = (len(lines) - 1) * step + 2 if inline else len(lines) * step
     advance = len(lines) * step + (0 if inline else 13)
-    bounds = [
-        draw.textbbox((0, index * step), line, font=headline_font)
-        for index, line in enumerate(lines)
-    ]
+    bounds = [draw.textbbox((0, index * step), line, font=headline_font)
+              for index, line in enumerate(lines)]
     bounds.append(draw.textbbox((source_x, source_y), source, font=source_font))
     return {
         "item": item, "lines": lines, "prefix": prefix, "step": step,
@@ -199,19 +188,19 @@ def measure_story(draw, item, size):
 
 def measure_column(draw, sections, names, size):
     elements = []
-    y = 0
-    count = 0
+    cursor = count = 0
     for name in names:
         items = sections[name]
-        elements.append({"kind": "section", "name": name, "count": len(items), "y": y})
-        y += 24
+        elements.append({"kind": "section", "name": name, "count": len(items),
+                         "y": cursor})
+        cursor += 24
         for item in items:
             story = measure_story(draw, item, size)
-            elements.append({"kind": "story", "y": y, **story})
+            elements.append({"kind": "story", "y": cursor, **story})
             count += 1
-            ink_bottom = y + story["ink_bottom"]
-            y += story["advance"] + STORY_GAP
-        y += 6
+            ink_bottom = cursor + story["ink_bottom"]
+            cursor += story["advance"] + STORY_GAP
+        cursor += 6
     return {"elements": elements, "count": count, "height": ink_bottom}
 
 
@@ -232,36 +221,30 @@ def choose_layout(page, top, data):
 def draw_section(page, x, y, element, typeface):
     page.text(x, y, element["name"], typeface, RED, "section")
     count = str(element["count"])
-    count_x = x + COLUMN_WIDTH - page.draw.textlength(count, font=typeface)
-    page.text(count_x, y, count, typeface, GRAY, "section-count")
+    right_aligned = x + COLUMN_WIDTH - page.draw.textlength(count, font=typeface)
+    page.text(right_aligned, y, count, typeface, GRAY, "section-count")
     page.draw.line(((x, y + 16), (x + COLUMN_WIDTH, y + 16)), fill=INK)
 
 
 def draw_story(page, x, y, element, headline_font, source_font):
-    start = len(page.text_boxes)
+    first_run = len(page.text_boxes)
     for index, line in enumerate(element["lines"]):
         line_y = y + index * element["step"]
         if index == 0 and element["prefix"]:
             prefix = element["prefix"]
             prefix_width = page.draw.textlength(prefix, font=headline_font)
             page.text(x, line_y, prefix, headline_font, RED, "story-claim")
-            page.text(
-                x + prefix_width, line_y, line[len(prefix):], headline_font,
-                role="story-headline",
-            )
+            page.text(x + prefix_width, line_y, line[len(prefix):],
+                      headline_font, role="story-headline")
         else:
             page.text(x, line_y, line, headline_font, role="story-headline")
-    page.text(
-        x + element["source_x"], y + element["source_y"],
-        element["source"], source_font, GRAY, "story-source",
-    )
-    boxes = page.text_boxes[start:]
-    # DejaVu's capital J can extend one pixel to the left of its origin.
-    assert all(
-        x - 1 <= run["box"][0] and run["box"][2] <= x + COLUMN_WIDTH
-        for run in boxes
-    ), "Story crosses its column edge"
-    return boxes
+    page.text(x + element["source_x"], y + element["source_y"],
+              element["source"], source_font, GRAY, "story-source")
+    runs = page.text_boxes[first_run:]
+    # DejaVu's capital J can overhang its origin by one pixel.
+    assert all(x - 1 <= run["box"][0] and run["box"][2] <= x + COLUMN_WIDTH
+               for run in runs), "Story crosses its column edge"
+    return runs
 
 
 def draw_regions(page, top, data):
@@ -273,20 +256,20 @@ def draw_regions(page, top, data):
     shared_slack = COLUMN_END_Y - top - tallest
     report = []
     for index, column in enumerate(columns):
-        # Preserve the calculation order so fractional positions remain exact.
+        # Preserve evaluation order because fractional positions affect pixels.
         slack = shared_slack + tallest - column["height"]
         extra_gap = slack / (column["count"] - 1)
         x = column_x(index)
-        seen = 0
-        boxes = []
+        seen, story_boxes = 0, []
         for element in column["elements"]:
             y = top + element["y"] + min(seen, column["count"] - 1) * extra_gap
             if element["kind"] == "section":
                 draw_section(page, x, y, element, section_font)
-                continue
-            boxes.extend(draw_story(page, x, y, element, headline_font, source_font))
-            seen += 1
-        bottom = max(run["box"][3] for run in boxes)
+            else:
+                story_boxes.extend(draw_story(page, x, y, element,
+                                              headline_font, source_font))
+                seen += 1
+        bottom = max(run["box"][3] for run in story_boxes)
         assert abs(bottom - COLUMN_END_Y) < 0.01
         report.append({
             "sections": list(COLUMNS[index]), "stories": seen,
@@ -298,27 +281,21 @@ def draw_regions(page, top, data):
 
 def render(data):
     page = Page()
-    page.draw.rectangle(
-        (FRAME, FRAME, WIDTH - FRAME - 1, HEIGHT - FRAME - 1),
-        outline=INK, width=2,
-    )
-    top = draw_masthead(page, data)
-    top = draw_leads(page, top, data["leads"])
+    page.draw.rectangle((FRAME, FRAME, WIDTH - FRAME - 1, HEIGHT - FRAME - 1),
+                        outline=INK, width=2)
+    top = draw_leads(page, draw_masthead(page, data), data["leads"])
     size, columns, attempts = draw_regions(page, top, data)
     page.rule(FOOTER_RULE_Y)
     page.centered(FOOTER_RULE_Y + 8, FOOTER, font("DejaVuSans", 10), GRAY)
     page.validate()
     claims = sum(bool(item["claim"]) for item in data["leads"])
-    claims += sum(
-        bool(item["claim"])
-        for section in data["sections"] for item in section["stories"]
-    )
-    report = {
+    claims += sum(bool(item["claim"]) for section in data["sections"]
+                  for item in section["stories"])
+    return page.image, {
         "story_font": size, "regions_top": top, "footer_rule": FOOTER_RULE_Y,
         "columns": columns, "font_attempts": attempts,
         "stories": story_count(data), "claim_labels": claims,
     }
-    return page.image, report
 
 
 def main():
